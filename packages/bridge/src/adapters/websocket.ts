@@ -690,47 +690,30 @@ export function patchClientForCallerStacks(client: any): void {
     }
   };
 
-  for (const method of ['byUUID', 'byDID', 'byName']) {
+  const patchProxy = (proxy: any) => {
+    if (proxy && typeof proxy === 'object') {
+      ensureProtoPatched(proxy);
+      wrapAsyncMethods(proxy);
+    }
+  };
+
+  // Methods that resolve to a proxy (byUUID, byDID, byName, add, create) or to a list of
+  // proxies (all). Each wrapper returns exactly what the SDK returned and patches the proxies
+  // when it resolves. It must not await and return a new Promise: `all()` returns the SDK's
+  // live list (getSnapshot, subscribe and then), and an app that reads getSnapshot() would
+  // fail on a Promise.
+  for (const method of ['byUUID', 'byDID', 'byName', 'all', 'add', 'create']) {
     const original = perspectiveClient[method];
     if (typeof original !== 'function') continue;
-    perspectiveClient[method] = async function (this: any, ...args: any[]) {
-      const proxy = await original.apply(this, args);
-      if (proxy && typeof proxy === 'object') {
-        ensureProtoPatched(proxy);
-        wrapAsyncMethods(proxy);
+    perspectiveClient[method] = function (this: any, ...args: any[]) {
+      const result = original.apply(this, args);
+      if (result && typeof result.then === 'function') {
+        result.then(
+          (value: any) => (Array.isArray(value) ? value.forEach(patchProxy) : patchProxy(value)),
+          () => {},
+        );
       }
-      return proxy;
-    };
-  }
-
-  // Patch `all()` which returns an array of proxies
-  const originalAll = perspectiveClient.all;
-  if (typeof originalAll === 'function') {
-    perspectiveClient.all = async function (this: any, ...args: any[]) {
-      const proxies = await originalAll.apply(this, args);
-      if (Array.isArray(proxies)) {
-        for (const proxy of proxies) {
-          if (proxy && typeof proxy === 'object') {
-            ensureProtoPatched(proxy);
-            wrapAsyncMethods(proxy);
-          }
-        }
-      }
-      return proxies;
-    };
-  }
-
-  // Patch `add()` / `create()` which return new proxies
-  for (const method of ['add', 'create']) {
-    const original = perspectiveClient[method];
-    if (typeof original !== 'function') continue;
-    perspectiveClient[method] = async function (this: any, ...args: any[]) {
-      const proxy = await original.apply(this, args);
-      if (proxy && typeof proxy === 'object') {
-        ensureProtoPatched(proxy);
-        wrapAsyncMethods(proxy);
-      }
-      return proxy;
+      return result;
     };
   }
 }
