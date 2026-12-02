@@ -184,6 +184,44 @@ describe('caller stack capture', () => {
     expect(stack).toContain('--- async ws.send ---');
   });
 
+  it('patchClientForCallerStacks keeps what the SDK returns: all() stays the live list', async () => {
+    // @coasys/ad4m returns a live list from perspective.all(): getSnapshot and subscribe, and
+    // `then` for callers that await it. An app reads getSnapshot() without awaiting.
+    const fakeProxy = {
+      querySparql: async function querySparql(q: string) {
+        sendRpc('40', 'perspective.querySparql');
+        return [];
+      },
+    };
+    const live = {
+      getSnapshot: () => ({ state: 'fresh', value: [fakeProxy] }),
+      subscribe: () => () => {},
+      then: (resolve: (v: any) => any, reject?: (e: any) => any) =>
+        Promise.resolve([fakeProxy]).then(resolve, reject),
+    };
+    const client = {
+      perspective: {
+        // The first call loads the list over the wire, as the SDK does.
+        all: function all() {
+          sendRpc('39', 'perspective.all');
+          return live;
+        },
+      },
+    };
+
+    patchClientForCallerStacks(client);
+
+    const listed = client.perspective.all();
+    expect(listed).toBe(live);
+    expect(listed.getSnapshot().value).toEqual([fakeProxy]);
+
+    // The proxies it resolves to are still wrapped for caller stacks.
+    const [proxy] = await listed;
+    await proxy.querySparql('SELECT * WHERE { ?s ?p ?o }');
+    const stack = lastRpcStackTrace(mockBridge.ops);
+    expect(stack).toContain('--- async ws.send ---');
+  });
+
   // -----------------------------------------------------------------------
   // patchModelClassForCallerStacks
   // -----------------------------------------------------------------------
