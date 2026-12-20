@@ -328,8 +328,10 @@ function main(argv) {
     console.error('Usage: node scripts/rpc-report.mjs <export.json>... --out <dir> [--label <name>] [--sourcemaps <dir>]');
     process.exit(2);
   }
-  const inputs = files.map((f, i) => ({
-    label: label && files.length === 1 ? label : label ? `${label}-${i + 1}` : basename(f).replace(/\.json$/, ''),
+  const inputs = files.map((f) => ({
+    // Several exports keep their file names: a history series per export must not move when the
+    // set of files changes.
+    label: label && files.length === 1 ? label : basename(f).replace(/\.json$/, ''),
     data: JSON.parse(readFileSync(f, 'utf8')),
   }));
   const { markdown, metrics: met } = buildReport(inputs, maps && makeResolver(maps));
