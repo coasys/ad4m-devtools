@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildReport, analyse, callerOf, makeResolver } from './rpc-report.mjs';
+import { buildReport, analyse, callerOf, enclosingFunction, makeResolver } from './rpc-report.mjs';
 
 const APP = 'https://we.example/assets/index-Jvjd1234.js';
 let n = 0;
@@ -115,15 +115,32 @@ function mappings(segments) {
   return segments.map((seg) => { const s = seg.map((x, i) => vlq(x - prev[i])).join(''); prev = seg; return s; }).join(',');
 }
 
-test('source maps name the original file and line; SDK sources fill the SDK column', () => {
+/** Source text whose line `at` (1-based) sits in `body`, which `head` opens a few lines above. */
+const sourceWith = (at, head, body) => {
+  const lines = Array.from({ length: at + 2 }, () => '');
+  lines[at - 4] = head;
+  lines[at - 2] = '  const xs = items.map((x) => {';
+  lines[at - 1] = body;
+  return lines.join('\n');
+};
+
+test('source maps name the original file, line and the function that holds it; SDK sources fill the SDK column', () => {
   const dir = mkdtempSync(join(tmpdir(), 'rpc-report-'));
   mkdirSync(join(dir, 'assets'));
   writeFileSync(join(dir, 'assets', 'index-AbC123xy.js'), 'function a(){return 1}function r9(){return a()}\n');
   writeFileSync(join(dir, 'assets', 'index-AbC123xy.js.map'), JSON.stringify({
     version: 3,
     file: 'index-AbC123xy.js',
-    sources: ['../../../ad4m/core/src/perspectives/PerspectiveProxy.ts', 'webpack://we/./src/nativeShapes.ts'],
-    names: ['getFlow', 'readAnnotations'],
+    sources: [
+      '../../node_modules/.pnpm/@coasys+ad4m@1.0.0/node_modules/@coasys/ad4m/lib/index.js',
+      'webpack://we/./src/nativeShapes.ts',
+    ],
+    sourcesContent: [
+      sourceWith(41, '  async getFlow(name) {', '    return this.get(query);'),
+      sourceWith(11, 'async function readAnnotations(perspective) {', '    return perspective.get(x);'),
+    ],
+    // The names at the call sites are the callees (`get`), which the report must not show.
+    names: ['get', 'get'],
     mappings: mappings([[0, 0, 40, 2, 0], [24, 1, 10, 4, 1]]),
   }));
   const url = 'https://we.example/assets/index-AbC123xy.js';
@@ -131,13 +148,21 @@ test('source maps name the original file and line; SDK sources fill the SDK colu
   // Without maps the frames keep the minified names.
   assert.equal(callerOf(s).caller, 'a (index.js:1)');
   const c = callerOf(s, makeResolver(dir));
-  // A frame's position is a call site: the map's name there is the callee, so only the place is shown.
-  assert.equal(c.caller, 'src/nativeShapes.ts:11');
-  assert.equal(c.sdk, 'PerspectiveProxy.ts:41');
+  assert.equal(c.caller, 'readAnnotations (src/nativeShapes.ts:11)');
+  assert.equal(c.sdk, 'getFlow');
 
   const data = exp([op('perspective.queryLinks', 0, 5, { stack: s })]);
   const { markdown } = buildReport([{ label: 'one', data }], makeResolver(dir));
   const row = markdown.split('\n').find((l) => l.includes('nativeShapes'));
-  assert.match(row, /\| 1 \| `src\/nativeShapes\.ts:11` \| perspective\.queryLinks ×1 \| PerspectiveProxy\.ts:41 ×1 \|/);
+  assert.match(row, /\| 1 \| `readAnnotations \(src\/nativeShapes\.ts:11\)` \| perspective\.queryLinks ×1 \| getFlow ×1 \|/);
   assert.ok(!markdown.includes('AbC123xy'));
+  assert.ok(!markdown.includes('.pnpm'), 'a package store path is cut to node_modules/');
+});
+
+test('the enclosing function is the nearest named one above the line; callbacks and keywords are passed over', () => {
+  const text = ['class P {', '  async getFlow(name) {', '    if (x) {', '      return xs.map((l) => {', '        call(l);'].join('\n');
+  assert.equal(enclosingFunction(text, 4), 'getFlow');
+  assert.equal(enclosingFunction('export const load = async (p) => {\n  go();', 1), 'load');
+  assert.equal(enclosingFunction('go();', 0), '');
+  assert.equal(enclosingFunction(undefined, 3), '');
 });

@@ -64,12 +64,10 @@ export function parseFrames(stack = '', resolve) {
     const frame = { fn, loc, file, rawFile, line, label: `${rawFn || '(anonymous)'} (${file}${line ? ':' + line : ''})` };
     const orig = resolve && line ? resolve({ rawFile, line: +line, col: +col }) : null;
     if (orig) {
-      // A frame's position is a call site, so the map's name there is the callee, not this
-      // function. The source line names the place without that error.
       frame.mapped = true;
       frame.src = orig.src;
-      frame.fn = `${orig.src.split('/').pop()}:${orig.line}`;
-      frame.label = `${orig.src}:${orig.line}`;
+      frame.fn = orig.fn || `${orig.src.split('/').pop()}:${orig.line}`;
+      frame.label = `${orig.fn ? orig.fn + ' ' : ''}(${orig.src}:${orig.line})`;
     }
     frames.push(frame);
   }
@@ -77,7 +75,8 @@ export function parseFrames(stack = '', resolve) {
 }
 
 // Reads the .map files under dir (found once, cached). The returned function maps a bundle
-// position to its original source, or returns null when no map covers it.
+// position to its original source, line and enclosing function, or returns null when no map
+// covers it.
 export function makeResolver(dir) {
   const files = new Map();
   for (const f of readdirSync(dir, { recursive: true })) {
@@ -93,12 +92,34 @@ export function makeResolver(dir) {
     return maps.get(name);
   };
   return ({ rawFile, line, col }) => {
-    const e = load(rawFile + '.map')?.findEntry(line - 1, Math.max(0, col - 1));
+    const sm = load(rawFile + '.map');
+    const e = sm?.findEntry(line - 1, Math.max(0, col - 1));
     if (!e || !e.originalSource) return null;
-    // Drop scheme prefixes and leading ../ so the label stays the same across builds.
-    const src = e.originalSource.replace(/^(webpack|vite|rollup):\/\/[^/]*\//, '').replace(/^(\.{0,2}\/)+/, '');
-    return { src, line: e.originalLine + 1 };
+    // Drop scheme prefixes, leading ../ and a package manager's store path, so the label stays
+    // the same across builds and dependency pins.
+    const src = e.originalSource
+      .replace(/^(webpack|vite|rollup):\/\/[^/]*\//, '')
+      .replace(/^.*\/node_modules\//, 'node_modules/')
+      .replace(/^(\.{0,2}\/)+/, '');
+    const i = sm.payload.sources.findIndex((s) => e.originalSource.endsWith(s.replace(/^(\.{0,2}\/)+/, '')));
+    return { src, line: e.originalLine + 1, fn: enclosingFunction(sm.payload.sourcesContent?.[i], e.originalLine) };
   };
+}
+
+// The name of the named function or method that holds line `at` (0-based) of `text`, or ''.
+// A frame's map position is a call site, where the map's own name is the callee; the source text
+// names the caller. Unnamed callbacks (`(x) => …`) are passed over to the function around them.
+const FUNCTION_START = /^\s*(?:export\s+)?(?:default\s+)?(?:static\s+)?(?:async\s+)?(?:function\s*\*?\s*([A-Za-z_$][\w$]*)|(?:get\s+|set\s+)?([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*(?::[^{]*)?\{|(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?(?:function|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>))/;
+const NOT_A_NAME = new Set(['if', 'for', 'while', 'switch', 'catch', 'with', 'return']);
+export function enclosingFunction(text, at) {
+  if (!text) return '';
+  const lines = text.split('\n');
+  for (let i = Math.min(at, lines.length - 1); i >= 0; i--) {
+    const m = FUNCTION_START.exec(lines[i]);
+    const name = m && (m[1] || m[2] || m[3]);
+    if (name && !NOT_A_NAME.has(name)) return name;
+  }
+  return '';
 }
 
 // Returns { caller, sdk }. Caller is the first app frame; sdk is the SDK function in the stack.
