@@ -4,7 +4,7 @@
   "scripts": {
     "build": "pnpm -r build",
     "dev": "pnpm -r --parallel dev",
-    "test": "pnpm -r test",
+    "test": "pnpm -r test && node --test scripts/",
     "test:e2e": "pnpm build && playwright test",
     "test:all": "pnpm test && pnpm test:e2e"
   },
