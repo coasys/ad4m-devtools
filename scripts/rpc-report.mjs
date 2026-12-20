@@ -239,25 +239,36 @@ function section(label, a) {
   return out.join('\n');
 }
 
+// One export's numbers, as metric records: { metric, value, unit, better, params: { export } }.
+// Every number is better lower. A method name keeps only the characters a metric segment may hold.
 function metrics(label, a) {
-  const m = {
-    [`${label}.calls`]: a.calls.length,
-    [`${label}.peak_in_flight`]: a.peak,
-    [`${label}.p95_ms`]: pct(a.lat, 0.95),
-    [`${label}.max_ms`]: a.lat[a.lat.length - 1] ?? 0,
-    [`${label}.repeated_calls`]: a.repeatedCalls,
-    [`${label}.wall_ms`]: a.wall,
-    [`${label}.errors`]: a.errors,
+  const values = {
+    'rpc.calls': a.calls.length,
+    'rpc.peak_in_flight': a.peak,
+    'rpc.p95_ms': pct(a.lat, 0.95),
+    'rpc.max_ms': a.lat[a.lat.length - 1] ?? 0,
+    'rpc.repeated_calls': a.repeatedCalls,
+    'rpc.wall_ms': a.wall,
+    'rpc.errors': a.errors,
   };
-  for (const [method, cs] of Object.entries(a.byMethod)) m[`${label}.method.${method}.calls`] = cs.length;
-  return m;
+  for (const [method, cs] of Object.entries(a.byMethod)) values[`rpc.method.${method.replace(/[^A-Za-z0-9_.-]/g, '_')}.calls`] = cs.length;
+  return records(label, values);
 }
+
+const records = (label, values) =>
+  Object.entries(values).map(([metric, value]) => ({
+    metric,
+    value,
+    unit: metric.endsWith('_ms') ? 'ms' : 'count',
+    better: 'lower',
+    params: { export: label },
+  }));
 
 // inputs: [{ label, data }]. Returns { markdown, metrics }.
 export function buildReport(inputs, resolve) {
   const parts = inputs.map(({ label, data }) => ({ label, a: analyse(data, resolve) }));
   const md = ['# AD4M RPC report', ''];
-  let met = {};
+  const met = [];
   if (parts.length > 1) {
     const lat = sorted(parts.flatMap((p) => p.a.lat));
     md.push('## Total over all exports', '', `- Exports: ${parts.length}`, `- Calls: ${parts.reduce((n, p) => n + p.a.calls.length, 0)}`,
@@ -265,17 +276,19 @@ export function buildReport(inputs, resolve) {
       `- p95 / max round trip: ${ms(pct(lat, 0.95))} / ${ms(lat[lat.length - 1] ?? 0)}`,
       `- Repeated calls: ${parts.reduce((n, p) => n + p.a.repeatedCalls, 0)}`,
       `- Bytes sent / received: ${parts.reduce((n, p) => n + p.a.sent, 0)} / ${parts.reduce((n, p) => n + p.a.received, 0)}`, '');
-    met['total.calls'] = parts.reduce((n, p) => n + p.a.calls.length, 0);
-    met['total.peak_in_flight'] = Math.max(...parts.map((p) => p.a.peak));
-    met['total.p95_ms'] = pct(lat, 0.95);
-    met['total.max_ms'] = lat[lat.length - 1] ?? 0;
-    met['total.repeated_calls'] = parts.reduce((n, p) => n + p.a.repeatedCalls, 0);
-    met['total.wall_ms'] = Math.max(...parts.map((p) => p.a.wall));
-    met['total.errors'] = parts.reduce((n, p) => n + p.a.errors, 0);
+    met.push(...records('total', {
+      'rpc.calls': parts.reduce((n, p) => n + p.a.calls.length, 0),
+      'rpc.peak_in_flight': Math.max(...parts.map((p) => p.a.peak)),
+      'rpc.p95_ms': pct(lat, 0.95),
+      'rpc.max_ms': lat[lat.length - 1] ?? 0,
+      'rpc.repeated_calls': parts.reduce((n, p) => n + p.a.repeatedCalls, 0),
+      'rpc.wall_ms': Math.max(...parts.map((p) => p.a.wall)),
+      'rpc.errors': parts.reduce((n, p) => n + p.a.errors, 0),
+    }));
   }
   for (const { label, a } of parts) {
     md.push(section(label, a), '');
-    Object.assign(met, metrics(label, a));
+    met.push(...metrics(label, a));
   }
   return { markdown: clean(md.join('\n')), metrics: met };
 }
@@ -301,7 +314,7 @@ function main(argv) {
   const { markdown, metrics: met } = buildReport(inputs, maps && makeResolver(maps));
   mkdirSync(out, { recursive: true });
   writeFileSync(`${out}/rpc-report.md`, markdown + '\n');
-  writeFileSync(`${out}/rpc-metrics.json`, JSON.stringify(met, null, 2) + '\n');
+  writeFileSync(`${out}/rpc-metrics.json`, JSON.stringify({ metrics: met }, null, 2) + '\n');
   console.log(`Wrote ${out}/rpc-report.md and ${out}/rpc-metrics.json`);
 }
 

@@ -79,11 +79,13 @@ test('two exports are reported each and totalled', () => {
   const one = exp([op('a.x', 0, 10), op('a.x', 5, 10, { params: { k: 1 } })]);
   const two = exp([op('b.y', 0, 20)]);
   const { markdown, metrics } = buildReport([{ label: 'tab1', data: one }, { label: 'tab2', data: two }]);
-  assert.equal(metrics['tab1.calls'], 2);
-  assert.equal(metrics['tab2.calls'], 1);
-  assert.equal(metrics['total.calls'], 3);
-  assert.equal(metrics['tab1.method.a.x.calls'], 2);
-  assert.equal(metrics['tab2.max_ms'], 20);
+  const value = (metric, label) => metrics.find((m) => m.metric === metric && m.params.export === label)?.value;
+  assert.equal(value('rpc.calls', 'tab1'), 2);
+  assert.equal(value('rpc.calls', 'tab2'), 1);
+  assert.equal(value('rpc.calls', 'total'), 3);
+  assert.equal(value('rpc.method.a.x.calls', 'tab1'), 2);
+  assert.equal(value('rpc.max_ms', 'tab2'), 20);
+  assert.deepEqual(metrics.find((m) => m.metric === 'rpc.max_ms'), { metric: 'rpc.max_ms', value: 20, unit: 'ms', better: 'lower', params: { export: 'total' } });
   assert.match(markdown, /## tab1/);
   assert.match(markdown, /## tab2/);
   assert.match(markdown, /Total over all exports/);
