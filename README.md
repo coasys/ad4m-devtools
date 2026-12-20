@@ -70,6 +70,23 @@ import { initExternalWebSocketDevTools } from '@ad4m-devtools/bridge';
 initExternalWebSocketDevTools();
 ```
 
+## Report from an export
+
+The extension's "Export" button writes a JSON file. A nightly run gets the same JSON from `window.__AD4M_DEVTOOLS__.getState()` after it injects `packages/extension/dist/page-inject.js`. Turn one or more exports into a report:
+
+```bash
+node scripts/rpc-report.mjs tab1.json tab2.json --out report/ [--label name] [--sourcemaps dist/]
+```
+
+The command needs Node 20 or later and has no dependencies. It writes two files:
+
+- `rpc-report.md`: for each export, totals, latency over time (per second), calls by method, repeated calls (same method and parameters), callers (first app frame of the recorded stack, plus the SDK function) and calls from the last 25 % of the window. With several exports it adds a total.
+- `rpc-metrics.json`: flat numbers for a perf history: `<label>.calls`, `.peak_in_flight`, `.p95_ms`, `.max_ms`, `.repeated_calls`, `.wall_ms`, `.errors` and `<label>.method.<method>.calls`. The label is the file base name unless you pass `--label`.
+
+Add `--sourcemaps <dir>` to name the original source in the caller column (for example `src/nativeShapes.ts:113` instead of `r9 (index.js:8372)`). A mapped frame shows its source file and line, not a function name: a stack frame's position is a call site, and the map's name there is the function it calls. `<dir>` is the folder of the built app, for example `dist/` of we-web. The app must be built with source maps (`vite build --sourcemap`). For each frame, the command finds `<script file name>.map` in `<dir>` or a subfolder and maps line and column with Node's `SourceMap`. A frame whose original source is in the SDK (`@coasys/ad4m`, `ad4m/core/src`) fills the SDK column. Other `node_modules` frames are skipped. A frame with no map keeps the minified name, and the name list finds the SDK function. The label has no build hash.
+
+The report removes query strings, tokens and authorization values from all output. Run its tests with `node --test scripts/`.
+
 ## Branches
 
 - **`main`** — WebSocket-first bridge + external injection support
